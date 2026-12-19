@@ -7,8 +7,8 @@ using PowerSync.Common.Client;
 
 namespace DeliveryApp.ViewModels;
 
-public partial class StopsViewModel(Database database, DeliveryConnector connector, DriverIdentity identity)
-    : SyncedViewModel(database, connector)
+public partial class StopsViewModel(Database database, DeliveryUploader uploader, DriverIdentity identity)
+    : SyncedViewModel(database, uploader)
 {
     CancellationTokenSource? _watching;
 

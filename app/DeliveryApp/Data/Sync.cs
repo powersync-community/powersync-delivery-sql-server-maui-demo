@@ -10,11 +10,20 @@ namespace DeliveryApp.Data;
 /// <summary>A local write the server refused for good, e.g. a delivery on a stop dispatch canceled.</summary>
 public record Rejection(int? StopSequence, string Outcome, string Error);
 
+/// <summary>Gives PowerSync the API's own token, which the PowerSync Service checks against the API's JWKS.</summary>
+public class ApiAuthenticator(ApiClient api) : IAuthenticator
+{
+    /// <summary>Cached in <see cref="ApiClient"/>: calls the API on first use and after <see cref="InvalidateCredentials"/>.</summary>
+    public Task<string> ResolveCredentials() => api.TokenAsync();
+
+    /// <summary>The SDK calls this when the PowerSync Service rejects the token, e.g. after it expires.</summary>
+    public void InvalidateCredentials() => api.ClearToken();
+}
+
 /// <summary>
-/// Connects PowerSync to our backend: credentials come from the API's token endpoint, and local writes
-/// are uploaded by calling the API's existing POST endpoint. This is the only class that knows about REST writes.
+/// Uploads local writes by calling the API's existing POST endpoint. This is the only class that knows about REST writes.
 /// </summary>
-public class DeliveryConnector(ApiClient api, ILogger<DeliveryConnector> logger) : IPowerSyncBackendConnector
+public class DeliveryUploader(ApiClient api, ILogger<DeliveryUploader> logger) : IMutationUploader
 {
     /// <summary>
     /// The latest write the server refused, until the driver dismisses it. Only the latest is kept.
@@ -31,19 +40,12 @@ public class DeliveryConnector(ApiClient api, ILogger<DeliveryConnector> logger)
         RejectionChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>The API's own token, which PowerSync checks against the API's JWKS.</summary>
-    public async Task<PowerSyncCredentials?> FetchCredentials()
-    {
-        var token = await api.FetchTokenAsync();
-        return new PowerSyncCredentials(AppConfig.PowerSyncUrl, token.Token, token.ExpiresAt);
-    }
-
     /// <summary>
     /// Uploads the oldest local transaction. The SDK calls this whenever there are local writes, and calls
     /// it again (with backoff) if it throws. Recording an outcome is one transaction: PUT deliveries and
     /// PATCH stops (status).
     /// </summary>
-    public async Task UploadData(IPowerSyncDatabase database)
+    public async Task UploadMutations(IPowerSyncDatabase database)
     {
         var transaction = await database.GetNextCrudTransaction();
         if (transaction is null)
