@@ -14,7 +14,8 @@ public static class MauiProgram
 
         builder.Services.AddSingleton<DriverIdentity>();
         builder.Services.AddSingleton<ApiClient>();
-        builder.Services.AddSingleton<DeliveryConnector>();
+        builder.Services.AddSingleton<ApiAuthenticator>();
+        builder.Services.AddSingleton<DeliveryUploader>();
         builder.Services.AddSingleton<Database>();
 
         builder.Services.AddTransient<StopsViewModel>();

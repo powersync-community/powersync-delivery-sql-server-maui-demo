@@ -5,7 +5,7 @@
 Take the baseline app (`main`, see `SPEC.md`) and make it work offline with PowerSync, while:
 
 - keeping SQL Server as the source of truth, with the same tables
-- keeping the ASP.NET Core API as the only write path: `UploadData` calls the existing `POST /api/stops/{id}/deliveries`
+- keeping the ASP.NET Core API as the only write path: the mutation uploader calls the existing `POST /api/stops/{id}/deliveries`
 - keeping the business rule (no outcome on a canceled or already delivered stop) on the server, unchanged
 - keeping `dispatch.sh` writing straight to SQL Server. Its changes now reach the device through CDC, with no refresh
 
@@ -36,7 +36,7 @@ Problems already known (from the chat example's `NOTES.md`):
 | | Baseline (`main`) | After |
 |---|---|---|
 | Reads | `ApiClient.GetStops` / `GetStop` over HTTP | Watched queries on local SQLite |
-| Writes | `POST` to the API; fails offline | Local write → upload queue → `UploadData` → the same `POST` |
+| Writes | `POST` to the API; fails offline | Local write → upload queue → mutation uploader → the same `POST` |
 | Dispatch changes | Seen only after a refresh | CDC → PowerSync → device, without the driver doing anything |
 | Delivery IDs | Server `NEWSEQUENTIALID()` | Generated on the device; the server accepts them |
 | `recorded_at` | Server time | Device time when the driver tapped (the server accepts it) |
@@ -168,12 +168,13 @@ Attribute-based schema, one class per table, also used as the query result type 
 - `deliveries`: `id`, `stop_id`, `driver_id`, `outcome`, `note`, `recorded_at`
 - Index `deliveries(stop_id, recorded_at)` and `stops(route_date, sequence)`.
 
-### New: `Data/DeliveryConnector.cs` (`IPowerSyncBackendConnector`)
+### New: `Data/Sync.cs` (`IAuthenticator` and `IMutationUploader`)
 
-The only class that knows about REST writes. PR 2 replaces its body.
+`Database` connects with `Db.Connect(AppConfig.PowerSyncUrl, authenticator, uploader)`.
 
-- `FetchCredentials`: reuse `ApiClient`'s token code. Return `new PowerSyncCredentials(AppConfig.PowerSyncUrl, token, expiresAt)`.
-- `UploadData`: take one `CrudTransaction` at a time. Recording an outcome is one local transaction containing `PUT deliveries` and `PATCH stops (status)`.
+- `ApiAuthenticator.ResolveCredentials`: the API's token, cached in `ApiClient` (`TokenAsync`). `InvalidateCredentials` clears the cache, so the next call fetches a new token.
+- `DeliveryUploader` is the only class that knows about REST writes. PR 2 replaces its body.
+- `DeliveryUploader.UploadMutations`: take one `CrudTransaction` at a time. Recording an outcome is one local transaction containing `PUT deliveries` and `PATCH stops (status)`.
 
 | Op in the transaction | Action |
 |---|---|
@@ -184,7 +185,7 @@ The only class that knows about REST writes. PR 2 replaces its body.
 - Classify each response as the [existing-API docs](https://docs.powersync.com/handling-writes/write-path/existing-api) describe:
   - **2xx:** applied.
   - **400, 404, 409:** a rejected write. The server will never accept it. Log it, set `LastRejection` (see "Rejected writes"), and carry on. Don't throw: that would block every later upload behind it.
-  - **401:** clear the cached token and throw. The SDK retries, and `FetchCredentials` gets a new token.
+  - **401:** clear the cached token and throw. The SDK retries, and `ResolveCredentials` gets a new token.
   - **Network error, timeout, 5xx:** throw. The SDK retries with backoff. Never complete these.
 - After every op is applied or rejected: `transaction.Complete()`.
 - A rejected write disappears locally at the next sync, because the server never stored it: the delivery row goes and the stop's status comes back from the server. **Check this actually happens** and log what you see (the chat example never tested it).
@@ -221,17 +222,17 @@ Keep it factual and small. A driver needs to know their taps are safe, not see a
 
 ### Rejected writes
 
-- `DeliveryConnector` holds the latest rejection in memory (`LastRejection`: the server's `error` text, the stop's sequence number from the local stop, and the outcome) and raises a change event.
+- `DeliveryUploader` holds the latest rejection in memory (`LastRejection`: the server's `error` text, the stop's sequence number from the local stop, and the outcome) and raises a change event.
 - Both pages show it in the existing red banner: *"Stop 4: your 'delivered' wasn't saved. Dispatch canceled this stop."* Dismissing it clears it. Only the latest one is kept.
 - `// Production:` the message is lost if the app restarts before the driver sees it. Keep it in a local-only table, or have the server record rejections in a table that syncs back.
 
 ### ApiClient
 
-Shrinks to fetching tokens plus `RecordDeliveryAsync` (now with `id` and `recorded_at`), used only by `DeliveryConnector`. `GetStopsAsync` and `GetStopAsync` go.
+Shrinks to fetching tokens plus `RecordDeliveryAsync` (now with `id` and `recorded_at`), used only by `ApiAuthenticator` and `DeliveryUploader`. `GetStopsAsync` and `GetStopAsync` go.
 
 ### MauiProgram
 
-Register `Database` and `DeliveryConnector` as singletons. Connect at startup, not on first page load.
+Register `Database`, `ApiAuthenticator` and `DeliveryUploader` as singletons. Connect at startup, not on first page load.
 
 ### AutomationIds
 

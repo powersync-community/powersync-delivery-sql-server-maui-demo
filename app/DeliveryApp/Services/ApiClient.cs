@@ -15,7 +15,7 @@ public static class AppConfig
 
 /// <summary>
 /// The REST API, as the upload path sees it: a token, and the POST that records a delivery.
-/// Reads no longer go through here; the app reads its local database. Used only by DeliveryConnector.
+/// Reads no longer go through here; the app reads its local database. Used only by ApiAuthenticator and DeliveryUploader.
 /// </summary>
 public class ApiClient
 {
@@ -61,6 +61,9 @@ public class ApiClient
         }
     }
 
+    /// <summary>The cached token, or a new one on first use or after <see cref="ClearToken"/>.</summary>
+    public async Task<string> TokenAsync() => _token ?? (await FetchTokenAsync()).Token;
+
     /// <summary>Forgets the token (after a 401). The next call fetches a new one.</summary>
     public void ClearToken() => _token = null;
 
@@ -69,7 +72,7 @@ public class ApiClient
 
     async Task SendAsync(HttpRequestMessage request)
     {
-        var token = _token ?? (await FetchTokenAsync()).Token;
+        var token = await TokenAsync();
         using var response = await SendRawAsync(request, token);
         await EnsureSuccessAsync(response);
     }

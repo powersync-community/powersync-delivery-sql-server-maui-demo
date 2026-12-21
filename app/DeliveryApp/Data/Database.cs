@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using DeliveryApp.Services;
 using Microsoft.Extensions.Logging;
 using PowerSync.Common.Client;
 using PowerSync.Common.DB.Crud;
@@ -12,7 +13,8 @@ namespace DeliveryApp.Data;
 /// </summary>
 public partial class Database : ObservableObject
 {
-    readonly DeliveryConnector _connector;
+    readonly ApiAuthenticator _authenticator;
+    readonly DeliveryUploader _uploader;
     readonly ILogger<Database> _logger;
     readonly SemaphoreSlim _statusLock = new(1, 1);
     Task? _started;
@@ -23,9 +25,10 @@ public partial class Database : ObservableObject
     [ObservableProperty]
     string? statusLine;
 
-    public Database(DeliveryConnector connector, ILogger<Database> logger)
+    public Database(ApiAuthenticator authenticator, DeliveryUploader uploader, ILogger<Database> logger)
     {
-        _connector = connector;
+        _authenticator = authenticator;
+        _uploader = uploader;
         _logger = logger;
         Db = new PowerSyncDatabase(new PowerSyncDatabaseOptions
         {
@@ -47,7 +50,7 @@ public partial class Database : ObservableObject
         _ = WatchStatusAsync();
         await RefreshStatusLineAsync();
         // Connect keeps retrying in the background while the server is unreachable.
-        await Db.Connect(_connector);
+        await Db.Connect(AppConfig.PowerSyncUrl, _authenticator, _uploader);
     }
 
     async Task WatchStatusAsync()

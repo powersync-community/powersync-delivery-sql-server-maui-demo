@@ -7,8 +7,8 @@ using PowerSync.Common.Client;
 
 namespace DeliveryApp.ViewModels;
 
-public partial class StopViewModel(Database database, DeliveryConnector connector)
-    : SyncedViewModel(database, connector), IQueryAttributable
+public partial class StopViewModel(Database database, DeliveryUploader uploader)
+    : SyncedViewModel(database, uploader), IQueryAttributable
 {
     public const string StopParameter = "stop";
 
@@ -127,7 +127,7 @@ public partial class StopViewModel(Database database, DeliveryConnector connecto
 
     /// <summary>
     /// Writes the attempt to the local database, which works offline. PowerSync queues it and
-    /// DeliveryConnector uploads it; the server still decides whether the stop could take it.
+    /// DeliveryUploader uploads it; the server still decides whether the stop could take it.
     /// </summary>
     async Task RecordAsync(string outcome)
     {
